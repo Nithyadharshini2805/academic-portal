@@ -1,0 +1,20 @@
+﻿Γ£à Connected to MySQL
+Γ£à Schema applied
+Γ£à Hash generated, length: 60
+Γ£à Users seeded
+Γ£à Teachers seeded
+Γ£à Students seeded
+Γ£à Courses seeded
+Γ£à Enrollments seeded
+Γ£à Marks seeded
+Γ£à Attendance seeded
+Γ£à Assignments seeded
+≡ƒöÉ Admin login test: PASS Γ£à
+
+≡ƒôè Final: 4 Students | 3 Teachers | 3 Courses
+
+≡ƒô¥ Login credentials (password: password123):
+  Admin   ΓåÆ admin@edulytix.edu
+  Teacher ΓåÆ smith@teacher.edu
+  Student ΓåÆ emily@student.edu
+

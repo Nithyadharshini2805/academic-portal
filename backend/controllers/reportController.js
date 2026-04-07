@@ -6,29 +6,33 @@ exports.generateStudentReportPDF = async (req, res, next) => {
     const studentId = req.params.id;
 
     // Fetch student details
-    const [[student]] = await pool.query(`
+    const studentRes = await pool.query(`
       SELECT u.name, u.email, s.hall_ticket, s.department, s.year, s.phone
-      FROM Students s JOIN Users u ON s.user_id = u.id WHERE s.id = ?
+      FROM Students s JOIN Users u ON s.user_id = u.id WHERE s.id = $1
     `, [studentId]);
 
+    const student = studentRes.rows[0];
     if (!student) return res.status(404).json({ error: 'Student not found' });
 
     // Fetch marks
-    const [marks] = await pool.query(`
+    const marksRes = await pool.query(`
       SELECT c.course_name, m.marks, m.exam_type, m.created_at
       FROM Marks m JOIN Courses c ON m.course_id = c.id
-      WHERE m.student_id = ? ORDER BY m.created_at DESC
+      WHERE m.student_id = $1 ORDER BY m.created_at DESC
     `, [studentId]);
 
     // Fetch attendance
-    const [attendance] = await pool.query(`
+    const attRes = await pool.query(`
       SELECT c.course_name,
         COUNT(*) as total_days,
-        SUM(a.status = 'Present') as present_days,
-        ROUND(SUM(a.status = 'Present') * 100.0 / COUNT(*), 1) as percentage
+        SUM(CASE WHEN a.status = 'Present' THEN 1 ELSE 0 END) as present_days,
+        ROUND(SUM(CASE WHEN a.status = 'Present' THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 1) as percentage
       FROM Attendance a JOIN Courses c ON a.course_id = c.id
-      WHERE a.student_id = ? GROUP BY c.id
+      WHERE a.student_id = $1 GROUP BY c.id, c.course_name
     `, [studentId]);
+
+    const marks = marksRes.rows;
+    const attendance = attRes.rows;
 
     // Build text report
     const avgMarks = marks.length > 0
@@ -107,17 +111,21 @@ exports.generateStudentReportPDF = async (req, res, next) => {
 exports.generateCourseReportExcel = async (req, res, next) => {
   try {
     const courseId = req.params.id;
-    const [[course]] = await pool.query('SELECT course_name FROM Courses WHERE id = ?', [courseId]);
-    const [students] = await pool.query(`
+    const courseRes = await pool.query('SELECT course_name FROM Courses WHERE id = $1', [courseId]);
+    const course = courseRes.rows[0];
+
+    const studentsRes = await pool.query(`
       SELECT u.name, s.hall_ticket,
-        (SELECT AVG(m.marks) FROM Marks m WHERE m.student_id=s.id AND m.course_id=?) as avg_marks,
-        (SELECT ROUND(SUM(a.status='Present')*100.0/COUNT(*),1) FROM Attendance a WHERE a.student_id=s.id AND a.course_id=?) as attendance_pct
+        (SELECT AVG(m.marks) FROM Marks m WHERE m.student_id=s.id AND m.course_id=$1) as avg_marks,
+        (SELECT ROUND(SUM(CASE WHEN a.status='Present' THEN 1 ELSE 0 END)*100.0/NULLIF(COUNT(*),0),1) FROM Attendance a WHERE a.student_id=s.id AND a.course_id=$1) as attendance_pct
       FROM Students s
       JOIN Users u ON s.user_id = u.id
       JOIN Enrollments e ON s.id = e.student_id
-      WHERE e.course_id = ?
+      WHERE e.course_id = $1
       ORDER BY u.name
-    `, [courseId, courseId, courseId]);
+    `, [courseId]);
+
+    const students = studentsRes.rows;
 
     let ExcelJS;
     try { ExcelJS = require('exceljs'); } catch (_) {}

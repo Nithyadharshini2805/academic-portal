@@ -4,39 +4,39 @@ const { emitNotification } = require('../sockets');
 // GET /api/teacher/courses
 exports.getCourses = async (req, res, next) => {
   try {
-    const [courses] = await pool.query(`
+    const result = await pool.query(`
       SELECT c.id, c.course_name, COUNT(DISTINCT e.student_id) as student_count
       FROM Courses c
       JOIN Teachers t ON c.teacher_id = t.id
       LEFT JOIN Enrollments e ON c.id = e.course_id
-      WHERE t.user_id = ?
-      GROUP BY c.id
+      WHERE t.user_id = $1
+      GROUP BY c.id, c.course_name
     `, [req.user.id]);
-    res.json({ courses });
+    res.json({ courses: result.rows });
   } catch(e) { next(e); }
 };
 
 // GET /api/teacher/students
 exports.getStudents = async (req, res, next) => {
   try {
-    const [students] = await pool.query(`
+    const result = await pool.query(`
       SELECT s.id, u.name, u.email, s.hall_ticket, s.department, c.course_name, c.id as course_id
       FROM Students s
       JOIN Users u ON s.user_id = u.id
       JOIN Enrollments e ON s.id = e.student_id
       JOIN Courses c ON e.course_id = c.id
       JOIN Teachers t ON c.teacher_id = t.id
-      WHERE t.user_id = ?
+      WHERE t.user_id = $1
       ORDER BY u.name
     `, [req.user.id]);
-    res.json({ students });
+    res.json({ students: result.rows });
   } catch(e) { next(e); }
 };
 
 // GET /api/teacher/students-marks (with attendance stats inline)
 exports.getStudentsWithMarks = async (req, res, next) => {
   try {
-    const [students] = await pool.query(`
+    const result = await pool.query(`
       SELECT s.id, u.name, s.hall_ticket, s.department,
         c.id as course_id, c.course_name,
         m.marks, m.exam_type,
@@ -48,10 +48,10 @@ exports.getStudentsWithMarks = async (req, res, next) => {
       JOIN Courses c ON e.course_id = c.id
       JOIN Teachers t ON c.teacher_id = t.id
       LEFT JOIN Marks m ON m.student_id=s.id AND m.course_id=c.id
-      WHERE t.user_id = ?
+      WHERE t.user_id = $1
       ORDER BY u.name
     `, [req.user.id]);
-    res.json({ students });
+    res.json({ students: result.rows });
   } catch(e) { next(e); }
 };
 
@@ -63,20 +63,21 @@ exports.addMarks = async (req, res, next) => {
       return res.status(400).json({ error: 'All fields are required' });
 
     await pool.query(
-      'INSERT INTO Marks (student_id, course_id, marks, exam_type) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE marks=VALUES(marks), exam_type=VALUES(exam_type)',
+      `INSERT INTO Marks (student_id, course_id, marks, exam_type) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (student_id, course_id, exam_type) DO UPDATE SET marks=EXCLUDED.marks`,
       [student_id, course_id, marks, exam_type]
     );
 
     // Notify the student in real time
     try {
-      const [[student]] = await pool.query(
-        'SELECT s.user_id FROM Students s WHERE s.id = ?', [student_id]
+      const studentRes = await pool.query(
+        'SELECT s.user_id FROM Students s WHERE s.id = $1', [student_id]
       );
-      const [[course]] = await pool.query(
-        'SELECT course_name FROM Courses WHERE id = ?', [course_id]
+      const courseRes = await pool.query(
+        'SELECT course_name FROM Courses WHERE id = $1', [course_id]
       );
-      if (student && course) {
-        emitNotification(student.user_id, `📊 Your ${exam_type} result for "${course.course_name}" has been updated: ${marks}%`);
+      if (studentRes.rows[0] && courseRes.rows[0]) {
+        emitNotification(studentRes.rows[0].user_id, `📊 Your ${exam_type} result for "${courseRes.rows[0].course_name}" has been updated: ${marks}%`);
       }
     } catch (_) { /* notification failure should not block response */ }
 
@@ -91,7 +92,8 @@ exports.markAttendance = async (req, res, next) => {
     if (!student_id || !course_id || !date || !status)
       return res.status(400).json({ error: 'All fields are required' });
     await pool.query(
-      'INSERT INTO Attendance (student_id, course_id, date, status) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status)',
+      `INSERT INTO Attendance (student_id, course_id, date, status) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (student_id, course_id, date) DO UPDATE SET status=EXCLUDED.status`,
       [student_id, course_id, date, status]
     );
     res.json({ message: 'Attendance marked successfully' });
@@ -104,22 +106,23 @@ exports.addAssignment = async (req, res, next) => {
     const { course_id, title, description, due_date } = req.body;
     if (!course_id || !title) return res.status(400).json({ error: 'course_id and title are required' });
 
-    const [[teacher]] = await pool.query('SELECT id FROM Teachers WHERE user_id = ?', [req.user.id]);
-    if (!teacher) return res.status(403).json({ error: 'Teacher profile not found' });
+    const teacherRes = await pool.query('SELECT id FROM Teachers WHERE user_id = $1', [req.user.id]);
+    if (teacherRes.rows.length === 0) return res.status(403).json({ error: 'Teacher profile not found' });
+    const teacher = teacherRes.rows[0];
 
     await pool.query(
-      'INSERT INTO Assignments (course_id, teacher_id, title, description, due_date) VALUES (?,?,?,?,?)',
+      'INSERT INTO Assignments (course_id, teacher_id, title, description, due_date) VALUES ($1,$2,$3,$4,$5)',
       [course_id, teacher.id, title, description || '', due_date || null]
     );
 
     // Notify enrolled students
     try {
-      const [enrolled] = await pool.query(`
-        SELECT s.user_id FROM Students s JOIN Enrollments e ON s.id=e.student_id WHERE e.course_id=?
+      const enrolledRes = await pool.query(`
+        SELECT s.user_id FROM Students s JOIN Enrollments e ON s.id=e.student_id WHERE e.course_id=$1
       `, [course_id]);
-      const [[course]] = await pool.query('SELECT course_name FROM Courses WHERE id=?', [course_id]);
-      enrolled.forEach(s => {
-        emitNotification(s.user_id, `📋 New assignment "${title}" added for "${course?.course_name}". Due: ${due_date || 'No deadline'}`);
+      const courseRes = await pool.query('SELECT course_name FROM Courses WHERE id=$1', [course_id]);
+      enrolledRes.rows.forEach(s => {
+        emitNotification(s.user_id, `📋 New assignment "${title}" added for "${courseRes.rows[0]?.course_name}". Due: ${due_date || 'No deadline'}`);
       });
     } catch(_) {}
 
@@ -130,22 +133,22 @@ exports.addAssignment = async (req, res, next) => {
 // GET /api/teacher/assignments
 exports.getAssignments = async (req, res, next) => {
   try {
-    const [assignments] = await pool.query(`
+    const result = await pool.query(`
       SELECT a.id, a.title, a.description, a.due_date, a.created_at, c.course_name
       FROM Assignments a
       JOIN Courses c ON a.course_id = c.id
       JOIN Teachers t ON a.teacher_id = t.id
-      WHERE t.user_id = ?
+      WHERE t.user_id = $1
       ORDER BY a.created_at DESC
     `, [req.user.id]);
-    res.json({ assignments });
+    res.json({ assignments: result.rows });
   } catch(e) { next(e); }
 };
 
 // GET /api/teacher/grade-summary — per-course grade distribution
 exports.getGradeSummary = async (req, res, next) => {
   try {
-    const [rows] = await pool.query(`
+    const result = await pool.query(`
       SELECT c.id as course_id, c.course_name,
         COUNT(DISTINCT m.student_id) as total_students,
         ROUND(AVG(m.marks), 1) as avg_marks,
@@ -158,18 +161,18 @@ exports.getGradeSummary = async (req, res, next) => {
       FROM Courses c
       JOIN Teachers t ON c.teacher_id = t.id
       LEFT JOIN Marks m ON m.course_id = c.id
-      WHERE t.user_id = ?
-      GROUP BY c.id
+      WHERE t.user_id = $1
+      GROUP BY c.id, c.course_name
       ORDER BY c.course_name
     `, [req.user.id]);
-    res.json({ summary: rows });
+    res.json({ summary: result.rows });
   } catch(e) { next(e); }
 };
 
 // GET /api/teacher/student-roster — full roster with attendance + marks + risk
 exports.getStudentRoster = async (req, res, next) => {
   try {
-    const [rows] = await pool.query(`
+    const result = await pool.query(`
       SELECT s.id, u.name, u.email, s.hall_ticket, s.department, s.year, s.phone,
         c.id as course_id, c.course_name,
         ROUND(AVG(m.marks), 1) as avg_marks,
@@ -185,10 +188,10 @@ exports.getStudentRoster = async (req, res, next) => {
       JOIN Courses c ON e.course_id = c.id
       JOIN Teachers t ON c.teacher_id = t.id
       LEFT JOIN Marks m ON m.student_id = s.id AND m.course_id = c.id
-      WHERE t.user_id = ?
-      GROUP BY s.id, c.id
+      WHERE t.user_id = $1
+      GROUP BY s.id, u.name, u.email, s.hall_ticket, s.department, s.year, s.phone, c.id, c.course_name
       ORDER BY u.name, c.course_name
     `, [req.user.id]);
-    res.json({ roster: rows });
+    res.json({ roster: result.rows });
   } catch(e) { next(e); }
 };

@@ -1,24 +1,29 @@
-CREATE DATABASE IF NOT EXISTS edulytix;
-USE edulytix;
+-- PostgreSQL Schema for EduLytix
 
-SET FOREIGN_KEY_CHECKS = 0;
-DROP TABLE IF EXISTS Notifications, Assignments, Attendance, Marks, Enrollments, Courses, Students, Teachers, Users;
-SET FOREIGN_KEY_CHECKS = 1;
+DROP TABLE IF EXISTS Notifications CASCADE;
+DROP TABLE IF EXISTS Assignments CASCADE;
+DROP TABLE IF EXISTS Attendance CASCADE;
+DROP TABLE IF EXISTS Marks CASCADE;
+DROP TABLE IF EXISTS Enrollments CASCADE;
+DROP TABLE IF EXISTS Courses CASCADE;
+DROP TABLE IF EXISTS Students CASCADE;
+DROP TABLE IF EXISTS Teachers CASCADE;
+DROP TABLE IF EXISTS Users CASCADE;
 
 -- Users
 CREATE TABLE Users (
-  id INT AUTO_INCREMENT PRIMARY KEY,
+  id SERIAL PRIMARY KEY,
   name VARCHAR(100) NOT NULL,
   email VARCHAR(100) UNIQUE NOT NULL,
   password VARCHAR(255) NOT NULL,
-  role ENUM('Admin', 'Teacher', 'Student') DEFAULT 'Student',
-  status ENUM('Active', 'Inactive') DEFAULT 'Active',
+  role VARCHAR(20) DEFAULT 'Student' CHECK (role IN ('Admin', 'Teacher', 'Student')),
+  status VARCHAR(20) DEFAULT 'Active' CHECK (status IN ('Active', 'Inactive')),
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 -- Teachers
 CREATE TABLE Teachers (
-  id INT AUTO_INCREMENT PRIMARY KEY,
+  id SERIAL PRIMARY KEY,
   user_id INT,
   subject VARCHAR(100),
   FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE CASCADE
@@ -26,7 +31,7 @@ CREATE TABLE Teachers (
 
 -- Students
 CREATE TABLE Students (
-  id INT AUTO_INCREMENT PRIMARY KEY,
+  id SERIAL PRIMARY KEY,
   user_id INT,
   department VARCHAR(100),
   year INT,
@@ -37,7 +42,7 @@ CREATE TABLE Students (
 
 -- Courses
 CREATE TABLE Courses (
-  id INT AUTO_INCREMENT PRIMARY KEY,
+  id SERIAL PRIMARY KEY,
   course_name VARCHAR(100) NOT NULL,
   teacher_id INT,
   FOREIGN KEY (teacher_id) REFERENCES Teachers(id) ON DELETE SET NULL
@@ -45,41 +50,42 @@ CREATE TABLE Courses (
 
 -- Enrollments
 CREATE TABLE Enrollments (
-  id INT AUTO_INCREMENT PRIMARY KEY,
+  id SERIAL PRIMARY KEY,
   student_id INT,
   course_id INT,
-  UNIQUE KEY unique_enrollment (student_id, course_id),
+  UNIQUE (student_id, course_id),
   FOREIGN KEY (student_id) REFERENCES Students(id) ON DELETE CASCADE,
   FOREIGN KEY (course_id) REFERENCES Courses(id) ON DELETE CASCADE
 );
 
 -- Marks
 CREATE TABLE Marks (
-  id INT AUTO_INCREMENT PRIMARY KEY,
+  id SERIAL PRIMARY KEY,
   student_id INT,
   course_id INT,
   marks DECIMAL(5, 2),
   exam_type VARCHAR(50),
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (student_id, course_id, exam_type),
   FOREIGN KEY (student_id) REFERENCES Students(id) ON DELETE CASCADE,
   FOREIGN KEY (course_id) REFERENCES Courses(id) ON DELETE CASCADE
 );
 
 -- Attendance (date + status based)
 CREATE TABLE Attendance (
-  id INT AUTO_INCREMENT PRIMARY KEY,
+  id SERIAL PRIMARY KEY,
   student_id INT,
   course_id INT,
   date DATE NOT NULL,
-  status ENUM('Present', 'Absent') DEFAULT 'Present',
-  UNIQUE KEY unique_attendance (student_id, course_id, date),
+  status VARCHAR(20) DEFAULT 'Present' CHECK (status IN ('Present', 'Absent')),
+  UNIQUE (student_id, course_id, date),
   FOREIGN KEY (student_id) REFERENCES Students(id) ON DELETE CASCADE,
   FOREIGN KEY (course_id) REFERENCES Courses(id) ON DELETE CASCADE
 );
 
 -- Assignments
 CREATE TABLE Assignments (
-  id INT AUTO_INCREMENT PRIMARY KEY,
+  id SERIAL PRIMARY KEY,
   course_id INT,
   teacher_id INT,
   title VARCHAR(200) NOT NULL,
@@ -92,7 +98,7 @@ CREATE TABLE Assignments (
 
 -- Notifications
 CREATE TABLE Notifications (
-  id INT AUTO_INCREMENT PRIMARY KEY,
+  id SERIAL PRIMARY KEY,
   user_id INT,
   message TEXT,
   is_read BOOLEAN DEFAULT FALSE,

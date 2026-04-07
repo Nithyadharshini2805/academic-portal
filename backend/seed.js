@@ -5,17 +5,38 @@ const path   = require('path');
 require('dotenv').config();
 
 async function seed() {
+  const dbName = process.env.DB_NAME || 'edulytix';
+  
+  // 1. Connect to default 'postgres' database to create the target database if missing
+  const initClient = new Client({
+    host: process.env.DB_HOST || 'localhost',
+    port: parseInt(process.env.DB_PORT) || 5432,
+    user: process.env.DB_USER || 'postgres',
+    password: process.env.DB_PASSWORD || process.env.DB_PASS || '',
+    database: 'postgres',
+    ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
+  });
+
+  await initClient.connect();
+  const dbCheck = await initClient.query(`SELECT 1 FROM pg_database WHERE datname='${dbName}'`);
+  if (dbCheck.rows.length === 0) {
+    console.log(`ℹ️ Database "${dbName}" not found. Creating it now...`);
+    await initClient.query(`CREATE DATABASE "${dbName}"`);
+  }
+  await initClient.end();
+
+  // 2. Now connect to the newly created database
   const client = new Client({
     host: process.env.DB_HOST || 'localhost',
     port: parseInt(process.env.DB_PORT) || 5432,
     user: process.env.DB_USER || 'postgres',
     password: process.env.DB_PASSWORD || process.env.DB_PASS || '',
-    database: process.env.DB_NAME || 'edulytix',
+    database: dbName,
     ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
   });
 
   await client.connect();
-  console.log('✅ Connected to PostgreSQL');
+  console.log(`✅ Connected to PostgreSQL database "${dbName}"`);
 
   // Reset schema
   const sql = fs.readFileSync(path.join(__dirname, 'models/schema.sql'), 'utf8');
